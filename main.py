@@ -6,13 +6,27 @@ import os
 import traceback
 import json  # 添加json导入
 
+def _resource_path(relative: str) -> str:
+    """获取打包后资源文件路径（源码运行时相对于项目根目录）"""
+    base = getattr(sys, '_MEIPASS', os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base, relative)
+
 def main():
     """Main entry point"""
     try:
-        # 设置环境变量以启用 PySide6 调试输出
-        os.environ['QT_DEBUG_PLUGINS'] = '1'
-        os.environ['QUAKE_DEBUG'] = '1'  # 添加 Quake 调试环境变量
-        
+        # Windows 任务栏使用独立的 AppUserModelID，确保正确显示应用图标
+        if sys.platform == 'win32':
+            try:
+                import ctypes
+                ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+                    'RiderTimeDecade.360Quake.QueryTool'
+                )
+            except Exception:
+                pass
+
+        # 调试环境变量默认关闭，避免 Qt 插件加载与日志输出拖慢启动/查询
+        os.environ.setdefault('QT_DEBUG_PLUGINS', '0')
+
         # 设置工作目录为程序所在目录
         if getattr(sys, 'frozen', False):
             # 如果是打包后的可执行文件
@@ -57,6 +71,19 @@ def main():
         # 创建应用实例
         print("Creating application instance...")
         app = QApplication(sys.argv)
+
+        # 尽早设置应用级窗口/任务栏图标（素材已打包进 assets/icon.ico）
+        try:
+            from PySide6.QtGui import QIcon
+            for rel in ('assets/icon.ico', 'assets/icon.png'):
+                icon_path = _resource_path(rel)
+                if os.path.exists(icon_path):
+                    app_icon = QIcon(icon_path)
+                    if not app_icon.isNull():
+                        app.setWindowIcon(app_icon)
+                        break
+        except Exception:
+            pass
         
         # 导入主窗口
         print("Importing MainWindow...")

@@ -10,12 +10,12 @@ from pathlib import Path
 import argparse
 import site
 
-def get_pyqt6_path():
-    """获取 PyQt6 的安装路径"""
+def get_pyside6_path():
+    """获取 PySide6 的安装路径"""
     site_packages = site.getsitepackages()[0]
-    pyqt6_path = os.path.join(site_packages, 'PyQt6')
-    if os.path.exists(pyqt6_path):
-        return pyqt6_path
+    pyside6_path = os.path.join(site_packages, 'PySide6')
+    if os.path.exists(pyside6_path):
+        return pyside6_path
     return None
 
 WINDOWS_SETTINGS = {
@@ -25,12 +25,11 @@ WINDOWS_SETTINGS = {
     'platform_args': [
         '--version-file=version.txt',
         '--uac-admin',
-        '--hidden-import=PyQt6',
-        '--hidden-import=PyQt6.QtCore',
-        '--hidden-import=PyQt6.QtGui',
-        '--hidden-import=PyQt6.QtWidgets',
-        '--hidden-import=PyQt6.sip',
-        '--collect-all=PyQt6',
+        '--add-data=assets/icon.ico;assets',
+        '--hidden-import=PySide6',
+        '--hidden-import=PySide6.QtCore',
+        '--hidden-import=PySide6.QtGui',
+        '--hidden-import=PySide6.QtWidgets',
         '--runtime-hook=runtime_hook.py'
     ]
 }
@@ -41,11 +40,14 @@ MACOS_SETTINGS = {
     'binary_name': '360Quake查询工具.app',
     'platform_args': [
         '--osx-bundle-identifier=com.360.quake.query',
-        '--target-architecture=x86_64,arm64',
-        '--hidden-import=PyQt6',
-        '--hidden-import=PyQt6.QtCore',
-        '--hidden-import=PyQt6.QtGui',
-        '--hidden-import=PyQt6.QtWidgets'
+        # 在 Apple Silicon（M1/M2/M3/M4）Python 环境中生成原生 arm64 应用。
+        # 如需 universal2，应在 macOS 上另行使用对应的 universal2 Python/Qt 环境构建。
+        '--target-architecture=arm64',
+        '--add-data=assets/icon.png:assets',
+        '--hidden-import=PySide6',
+        '--hidden-import=PySide6.QtCore',
+        '--hidden-import=PySide6.QtGui',
+        '--hidden-import=PySide6.QtWidgets'
     ]
 }
 
@@ -54,10 +56,10 @@ LINUX_SETTINGS = {
     'icon': 'assets/icon.png',
     'binary_name': '360Quake查询工具',
     'platform_args': [
-        '--hidden-import=PyQt6',
-        '--hidden-import=PyQt6.QtCore',
-        '--hidden-import=PyQt6.QtGui',
-        '--hidden-import=PyQt6.QtWidgets'
+        '--hidden-import=PySide6',
+        '--hidden-import=PySide6.QtCore',
+        '--hidden-import=PySide6.QtGui',
+        '--hidden-import=PySide6.QtWidgets'
     ]
 }
 
@@ -101,6 +103,45 @@ def create_default_icon():
     if not os.path.exists('assets/icon.icns'):
         shutil.copy('assets/icon.ico', 'assets/icon.icns')
 
+def create_macos_icns():
+    """在 macOS 上从 PNG 生成有效的多分辨率 ICNS 文件。"""
+    if sys.platform != 'darwin':
+        return
+    source = Path('assets/icon.png')
+    if not source.exists():
+        print('警告：缺少 assets/icon.png，跳过 macOS 图标生成')
+        return
+
+    iconset = Path('build/360Quake.iconset')
+    if iconset.exists():
+        shutil.rmtree(iconset)
+    iconset.mkdir(parents=True, exist_ok=True)
+
+    # iconutil 要求这些固定命名的标准/Retina 图标尺寸。
+    sizes = (16, 32, 128, 256, 512)
+    try:
+        for size in sizes:
+            normal = iconset / f'icon_{size}x{size}.png'
+            subprocess.run(
+                ['sips', '-z', str(size), str(size), str(source), '--out', str(normal)],
+                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+            retina = iconset / f'icon_{size}x{size}@2x.png'
+            subprocess.run(
+                ['sips', '-z', str(size * 2), str(size * 2), str(source), '--out', str(retina)],
+                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+        subprocess.run(
+            ['iconutil', '-c', 'icns', str(iconset), '-o', 'assets/icon.icns'],
+            check=True,
+        )
+        print('已生成 macOS 多分辨率图标：assets/icon.icns')
+    except (OSError, subprocess.CalledProcessError) as e:
+        raise RuntimeError(
+            '无法生成 macOS 图标，请确认系统自带的 sips 和 iconutil 可用'
+        ) from e
+
+
 def create_runtime_hook():
     """创建运行时钩子文件"""
     print("创建运行时钩子文件...")
@@ -113,8 +154,8 @@ def _append_run_path():
         # 如果是打包后的可执行文件
         application_path = os.path.dirname(sys.executable)
         # 添加 Qt 库路径到系统路径
-        qt_bin_path = os.path.join(application_path, 'PyQt6', 'Qt6', 'bin')
-        qt_plugins_path = os.path.join(application_path, 'PyQt6', 'Qt6', 'plugins')
+        qt_bin_path = os.path.join(application_path, 'PySide6', 'Qt6', 'bin')
+        qt_plugins_path = os.path.join(application_path, 'PySide6', 'Qt6', 'plugins')
         if os.path.exists(qt_bin_path):
             os.environ['PATH'] = qt_bin_path + os.pathsep + os.environ.get('PATH', '')
         if os.path.exists(qt_plugins_path):
@@ -132,31 +173,33 @@ def build_platform(platform_name: str, settings: dict, output_dir: str):
     
     # 确保图标文件存在
     create_default_icon()
-    
+    if platform_name == 'macos':
+        create_macos_icns()
+
     # 创建运行时钩子
     create_runtime_hook()
     
-    # 获取 PyQt6 路径
-    pyqt6_path = get_pyqt6_path()
-    if pyqt6_path and platform_name == 'windows':
-        # 添加 PyQt6 相关的二进制文件
-        qt6_plugins = os.path.join(pyqt6_path, 'Qt6', 'plugins')
-        qt6_bin = os.path.join(pyqt6_path, 'Qt6', 'bin')
+    # 获取 PySide6 路径
+    pyside6_path = get_pyside6_path()
+    if pyside6_path and platform_name == 'windows':
+        # 添加 PySide6 相关的二进制文件
+        qt6_plugins = os.path.join(pyside6_path, 'Qt6', 'plugins')
+        qt6_bin = os.path.join(pyside6_path, 'Qt6', 'bin')
         
         platform_args = settings['platform_args'].copy()
         if os.path.exists(qt6_plugins):
             platforms_path = os.path.join(qt6_plugins, 'platforms')
             styles_path = os.path.join(qt6_plugins, 'styles')
             if os.path.exists(platforms_path):
-                platform_args.append(f'--add-data={platforms_path}/*;PyQt6/Qt6/plugins/platforms')
+                platform_args.append(f'--add-data={platforms_path}/*;PySide6/Qt6/plugins/platforms')
             if os.path.exists(styles_path):
-                platform_args.append(f'--add-data={styles_path}/*;PyQt6/Qt6/plugins/styles')
+                platform_args.append(f'--add-data={styles_path}/*;PySide6/Qt6/plugins/styles')
         
         if os.path.exists(qt6_bin):
-            platform_args.append(f'--add-data={qt6_bin}/*;PyQt6/Qt6/bin')
+            platform_args.append(f'--add-data={qt6_bin}/*;PySide6/Qt6/bin')
     else:
-        platform_args = settings['platform_args']
-    
+        platform_args = settings['platform_args'].copy()
+
     # 准备构建命令
     cmd = [
         sys.executable, "-m", "PyInstaller",
@@ -166,6 +209,7 @@ def build_platform(platform_name: str, settings: dict, output_dir: str):
         "--clean",
         "--noconfirm",
         *platform_args,
+        '--collect-submodules=src',
         "main.py"
     ]
     
